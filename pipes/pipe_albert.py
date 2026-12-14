@@ -43,7 +43,7 @@ class Pipe:
     class UserValves(BaseModel):
         API_KEY: str = Field(
             default="",
-            description="Votre clé API personnelle Albert (obligatoire pour discuter et pour le RAG)",
+            description="Votre clé API personnelle Albert (obligatoire pour discuter ; aussi utilisée par le RAG si aucune clé de service RAG partagée n'est configurée)",
         )
 
     def __init__(self):

@@ -81,7 +81,7 @@ Chaque outil utilise vos identifiants personnels afin que vos droits réels (pro
 
 ## 3. Utiliser le RAG d'Albert API
 
-Le filtre `filtres/albert_rag_universal_filter.py` (v2.9.1) automatise la recherche dans vos collections Albert.
+Le filtre `filtres/albert_rag_universal_filter.py` (v2.10.0) automatise la recherche dans vos collections Albert.
 
 ### 3.1 Routage intelligent par projet ou par document
 
@@ -267,14 +267,16 @@ Dans l'interface d'administration Open WebUI :
 | `VERIFY_SSL` | Admin | `True` | Vérification du certificat TLS vers Albert API. |
 | `API_KEY` | **UserValve** | `""` | Clé API personnelle saisie par chaque utilisateur (obligatoire ; réutilisée par le filtre RAG). |
 
-#### B. Filtre RAG Albert (`filtres/albert_rag_universal_filter.py` — v2.9.1)
+#### B. Filtre RAG Albert (`filtres/albert_rag_universal_filter.py` — v2.10.0)
 
 | Valve | Type | Défaut | Description |
 | --- | --- | --- | --- |
 | `ALBERT_API_BASE_URL` | Admin | `https://albert.api.etalab.gouv.fr/v1` | URL de base de l'API Albert. |
 | `PIPE_FUNCTION_ID` | Admin | `""` | ID explicite de la Pipe Albert pour lire la clé utilisateur (`auto-détecté` depuis le préfixe du modèle ou `pipe_albert` si vide). |
-| `ALBERT_API_KEY` | Admin | `""` | Clé API de secours administrateur (utilisée **uniquement** si `ALLOW_ADMIN_KEY_FALLBACK=True`). |
-| `ALLOW_ADMIN_KEY_FALLBACK` | Admin | `False` | Si `False`, impose une clé personnelle (filtre ou Pipe) pour utiliser le RAG. |
+| `ALBERT_API_KEY` | Admin | `""` | Clé API Albert du **compte de service / d'équipe** propriétaire des collections privées RAG — utilisée **uniquement** pour le RAG (`/documents`, `/search`, `/rerank`), jamais pour le chat LLM. |
+| `USE_SHARED_RAG_KEY` | Admin | `True` | Utilise en priorité `ALBERT_API_KEY` uniquement pour les appels RAG, ce qui permet de partager des collections privées Albert avec toute l'équipe tout en imposant la clé personnelle de chaque utilisateur dans `pipe_albert.py` pour le chat LLM. |
+| `REQUIRE_USER_CHAT_KEY_FOR_SHARED_RAG` | Admin | `True` | Exige que l'utilisateur ait saisi sa propre clé API Albert dans `pipe_albert.py` avant d'autoriser le RAG avec la clé partagée (empêche tout appel RAG tant que la clé personnelle de chat n'est pas configurée). |
+| `ALLOW_ADMIN_KEY_FALLBACK` | Admin | `False` | Si `USE_SHARED_RAG_KEY=False`, autorise le repli sur `ALBERT_API_KEY` quand l'utilisateur n'a pas saisi sa clé personnelle. |
 | `VERIFY_SSL` | Admin | `True` | Vérification TLS vers Albert API. |
 | `COLLECTION_ROUTING_JSON` | Admin | `{"pasrau": "266591", ...}` | Objet JSON associant chaque mot-clé (en minuscules) à son ID de collection Albert. |
 | `DEFAULT_FALLBACK_COLLECTION` | Admin | `""` | Mot-clé projet par défaut si rien n'est détecté (laisser vide pour laisser `AUTO_SEARCH_ALL_ON_UNKNOWN` décider). |
@@ -292,7 +294,13 @@ Dans l'interface d'administration Open WebUI :
 | `MAX_HISTORY_MESSAGES` | Admin | `0` | Si `> 0`, ne conserve que les N derniers messages envoyés au LLM (`0` = désactivé). |
 | `CACHE_TTL_SECONDS` | Admin | `600` | Durée de mise en cache de la liste des documents par collection (isolé par clé API). |
 | `DEBUG_LOGS` | Admin | `True` | Affiche les traces `[Albert Filter DEBUG]` dans `docker logs`. |
-| `ALBERT_API_KEY` | **UserValve** | `""` | Surcharge personnelle optionnelle (si vide, le filtre lit automatiquement `API_KEY` dans la Pipe Albert). |
+| `ALBERT_API_KEY` | **UserValve** | `""` | Surcharge personnelle optionnelle (ignorée si `USE_SHARED_RAG_KEY=True` avec une clé de service configurée ; sinon reprise automatiquement depuis `API_KEY` de la Pipe Albert). |
+
+> **Partager des collections privées Albert avec toute l'équipe (recommandé)** :
+> 1. Créez vos collections privées (`visibility: "private"`) sous un **compte Albert de service / d'équipe** et générez une clé API dédiée pour ce compte.
+> 2. Dans Open WebUI (*Panneau d'administration → Fonctions → Albert RAG Universal Filter → Valves*), renseignez cette clé dans **`ALBERT_API_KEY`** et vérifiez que **`USE_SHARED_RAG_KEY`** et **`REQUIRE_USER_CHAT_KEY_FOR_SHARED_RAG`** sont activés (`True`).
+> 3. Renseignez les IDs de vos collections dans **`COLLECTION_ROUTING_JSON`**.
+> 4. Chaque utilisateur est **toujours obligé** de saisir sa **propre clé API personnelle** dans la Pipe Albert (`pipe_albert`) pour discuter (aucun repli sur la clé partagée pour le chat), et la clé de service ne sert **strictement qu'au RAG** (`/documents`, `/search`, `/rerank`).
 
 #### C. Outil GDA (`tools/gda_tool.py` — v3.0.1)
 

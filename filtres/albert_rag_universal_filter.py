@@ -1,8 +1,8 @@
 """
 title: Albert RAG Universal Filter with Smart Multi-Collection Router
 author: Open WebUI Community
-description: Filtre RAG Albert multi-collections avec clé API par utilisateur (partagée avec pipe_albert), routage intelligent par mot-clé ou nom de document, mémoire du document actif par conversation, filtrage serveur par document_ids, budget de contexte et reranking dynamique asynchrone.
-version: 2.9.1
+description: Filtre RAG Albert multi-collections avec clé de service/d'équipe partagée pour le RAG (ou clé personnelle par utilisateur via pipe_albert), routage intelligent par mot-clé ou nom de document, mémoire du document actif par conversation, filtrage serveur par document_ids, budget de contexte et reranking dynamique asynchrone.
+version: 2.10.0
 """
 
 import hashlib
@@ -78,11 +78,19 @@ class Filter:
         )
         ALBERT_API_KEY: str = Field(
             default="",
-            description="Clé API Albert admin (utilisée uniquement si ALLOW_ADMIN_KEY_FALLBACK=True)",
+            description="Clé API Albert du compte de service / d'équipe utilisée UNIQUEMENT pour le RAG (/documents, /search, /rerank) — jamais utilisée pour le chat LLM",
+        )
+        USE_SHARED_RAG_KEY: bool = Field(
+            default=True,
+            description="Si True et ALBERT_API_KEY renseignée, utilise cette clé de service/d'équipe UNIQUEMENT pour interroger les collections RAG privées partagées (le chat LLM utilise toujours la clé personnelle de l'utilisateur dans pipe_albert)",
+        )
+        REQUIRE_USER_CHAT_KEY_FOR_SHARED_RAG: bool = Field(
+            default=True,
+            description="Si True (recommandé), impose que l'utilisateur ait saisi sa clé API Albert personnelle dans pipe_albert pour le chat avant d'autoriser le RAG avec la clé partagée",
         )
         ALLOW_ADMIN_KEY_FALLBACK: bool = Field(
             default=False,
-            description="Autoriser le repli sur la clé admin si l'utilisateur n'a pas saisi sa clé personnelle (False recommandé)",
+            description="Si USE_SHARED_RAG_KEY=False, autoriser le repli sur ALBERT_API_KEY quand l'utilisateur n'a pas saisi sa clé personnelle (False recommandé)",
         )
         VERIFY_SSL: bool = Field(
             default=True,
@@ -165,7 +173,7 @@ class Filter:
     class UserValves(BaseModel):
         ALBERT_API_KEY: str = Field(
             default="",
-            description="Votre clé API personnelle Albert (optionnelle ici si déjà saisie dans la Pipe Albert)",
+            description="Votre clé API personnelle Albert (optionnelle : ignorée si USE_SHARED_RAG_KEY=True avec une clé de service configurée, sinon reprise depuis la Pipe Albert)",
         )
 
     def __init__(self):
@@ -246,16 +254,49 @@ class Filter:
                 self._log(f"Impossible de lire UserValves sur '{pid}' : {e}")
         return ""
 
+    def _candidate_pipe_ids(self, body: dict) -> List[str]:
+        candidate_pipes: List[str] = []
+        if self.valves.PIPE_FUNCTION_ID.strip():
+            candidate_pipes.append(self.valves.PIPE_FUNCTION_ID.strip())
+        raw_model = str(body.get("model") or "")
+        if "." in raw_model:
+            candidate_pipes.append(raw_model.split(".", 1)[0])
+        candidate_pipes.extend(["pipe_albert", "albert"])
+        return candidate_pipes
+
     async def _resolve_api_key(
         self, body: dict, __user__: Optional[dict]
     ) -> Tuple[str, str]:
         """
-        Résout la clé Albert à utiliser pour cet appel.
+        Résout la clé Albert à utiliser UNIQUEMENT pour les appels RAG (/documents, /search, /rerank).
+        Le chat LLM (/chat/completions) dans pipe_albert.py impose toujours la clé personnelle de l'utilisateur.
+
         Priorité :
-          1. UserValves du filtre lui-même (ALBERT_API_KEY)
-          2. UserValves de la Pipe Albert (API_KEY) pour éviter une double saisie
-          3. Valves admin (ALBERT_API_KEY) uniquement si ALLOW_ADMIN_KEY_FALLBACK=True
+          - Si USE_SHARED_RAG_KEY=True et ALBERT_API_KEY renseignée :
+              - Si REQUIRE_USER_CHAT_KEY_FOR_SHARED_RAG=True, vérifie d'abord que l'utilisateur a bien
+                saisi sa clé personnelle de chat dans pipe_albert (sinon RAG désactivé).
+              - Retourne la clé de service / d'équipe (Valves admin ALBERT_API_KEY) pour interroger
+                les collections privées partagées.
+          - Sinon (mode par utilisateur, ou si ALBERT_API_KEY est vide) :
+              1. UserValves du filtre lui-même (ALBERT_API_KEY)
+              2. UserValves de la Pipe Albert (API_KEY) pour éviter une double saisie
+              3. Valves admin (ALBERT_API_KEY) uniquement si ALLOW_ADMIN_KEY_FALLBACK=True
         """
+        shared_key = self.valves.ALBERT_API_KEY.strip()
+        user_id = str(__user__.get("id") or "").strip() if isinstance(__user__, dict) else ""
+        candidate_pipes = self._candidate_pipe_ids(body)
+
+        if self.valves.USE_SHARED_RAG_KEY and shared_key:
+            if self.valves.REQUIRE_USER_CHAT_KEY_FOR_SHARED_RAG:
+                pipe_key = await self._lookup_pipe_user_key(user_id, candidate_pipes)
+                if not pipe_key:
+                    self._log(
+                        "Clé personnelle de chat absente dans pipe_albert : RAG partagé bloqué "
+                        "(REQUIRE_USER_CHAT_KEY_FOR_SHARED_RAG=True)."
+                    )
+                    return "", "missing_user_chat_key"
+            return shared_key, "shared_service"
+
         if isinstance(__user__, dict):
             uv = __user__.get("valves")
             if uv is not None:
@@ -268,22 +309,13 @@ class Filter:
                 if direct_key:
                     return direct_key, "user_filter"
 
-            user_id = str(__user__.get("id") or "").strip()
-            candidate_pipes: List[str] = []
-            if self.valves.PIPE_FUNCTION_ID.strip():
-                candidate_pipes.append(self.valves.PIPE_FUNCTION_ID.strip())
-            raw_model = str(body.get("model") or "")
-            if "." in raw_model:
-                candidate_pipes.append(raw_model.split(".", 1)[0])
-            candidate_pipes.extend(["pipe_albert", "albert"])
-
             pipe_key = await self._lookup_pipe_user_key(user_id, candidate_pipes)
             if pipe_key:
                 return pipe_key, "user_pipe"
 
-        if self.valves.ALLOW_ADMIN_KEY_FALLBACK and self.valves.ALBERT_API_KEY.strip():
+        if self.valves.ALLOW_ADMIN_KEY_FALLBACK and shared_key:
             self._log("Repli sur la clé API admin (ALLOW_ADMIN_KEY_FALLBACK=True).")
-            return self.valves.ALBERT_API_KEY.strip(), "admin_fallback"
+            return shared_key, "admin_fallback"
 
         return "", "missing"
 
@@ -1230,11 +1262,12 @@ class Filter:
             self._log(f"Source clé Albert : {key_source}")
 
             if not api_key:
-                await self._emit_status(
-                    emitter,
-                    "⚠️ Clé API Albert personnelle non renseignée (Paramètres -> Fonctions) : RAG désactivé.",
-                    True,
+                msg = (
+                    "⚠️ Clé API Albert personnelle requise dans la Pipe Albert pour le chat : RAG partagé désactivé."
+                    if key_source == "missing_user_chat_key"
+                    else "⚠️ Clé API Albert non renseignée (clé de service RAG admin ou clé personnelle) : RAG désactivé."
                 )
+                await self._emit_status(emitter, msg, True)
             else:
                 async with self._make_client() as client:
                     target = await self._resolve_target(client, api_key, messages, chat_id)

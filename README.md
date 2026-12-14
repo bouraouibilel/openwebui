@@ -28,14 +28,16 @@ Ce guide prêt à partager couvre :
 ├── pipes/
 │   └── pipe_albert.py                      # Pipe (Manifold) des modèles text-generation Albert API (v2.0.0)
 ├── filtres/
-│   └── albert_rag_universal_filter.py      # Filtre RAG universel Albert (v2.9.1)
+│   └── albert_rag_universal_filter.py      # Filtre RAG universel Albert (v2.10.0)
 └── tools/
     ├── gda_tool.py                         # Outil MantisBT / GDA (v3.0.1)
     ├── wiki_search_tool.py                 # Outil DokuWiki (v3.0.0)
     └── gitlab_code_fetcher.py              # Outil GitLab Code & API v4 (v3.0.0)
 ```
 
-## Notes clés (v2.9 / v3.0)
+## Notes clés (v2.10 / v3.0)
 
-- **Clés & jetons par utilisateur (`UserValves`)** : la clé Albert saisie une seule fois dans la Pipe (`API_KEY`) est automatiquement réutilisée par le filtre RAG. Chaque outil (GDA, GitLab, Wiki) utilise le jeton personnel de l'utilisateur (`ALLOW_ADMIN_*_FALLBACK=False` par défaut).
+- **Clé de service partagée uniquement pour le RAG + clé personnelle obligatoire pour le chat et les outils** :
+  - Chaque utilisateur est **toujours obligé** de saisir sa clé personnelle Albert dans la Pipe (`API_KEY`) pour discuter avec les modèles LLM (`pipe_albert.py` n'utilise jamais la clé partagée), ainsi que ses jetons personnels dans les outils GDA, GitLab et Wiki (`ALLOW_ADMIN_*_FALLBACK=False` par défaut).
+  - Pour partager des **collections privées Albert** avec toute l'équipe, il suffit de renseigner la clé du compte de service/d'équipe propriétaire dans la Valve admin `ALBERT_API_KEY` du filtre RAG (`USE_SHARED_RAG_KEY=True` et `REQUIRE_USER_CHAT_KEY_FOR_SHARED_RAG=True` par défaut) : cette clé ne sert **strictement qu'au RAG** (`/documents`, `/search`, `/rerank`) et uniquement pour les utilisateurs ayant renseigné leur clé personnelle de chat.
 - **Certificats internes (SSL)** : `VERIFY_SSL=False` par défaut sur les outils internes (GDA, GitLab, Wiki), et `VERIFY_SSL=True` sur Albert API (modifiable dans les Valves). Si vous montez une CA interne (`SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE`), vous pouvez repasser `VERIFY_SSL=True`.
